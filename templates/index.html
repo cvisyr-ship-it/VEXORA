@@ -1,119 +1,178 @@
 
-<!doctype html>
+<!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#101827">
-<meta name="description" content="VEXORA - حمّل الفيديوهات من المواقع المدعومة بسهولة وبدون إعلانات.">
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#080d19">
+    <meta name="description" content="VEXORA - محرك ذكي لتنزيل الفيديوهات">
+    <title>VEXORA — Download Engine</title>
 
-<title>VEXORA | تنزيل الفيديوهات</title>
-
-<link rel="stylesheet" href="/static/style.css">
+    <link rel="icon" href="/static/vexora-logo.png">
+    <link rel="stylesheet" href="/static/style.css">
 </head>
 
 <body>
 
+<div class="ambient ambient-one"></div>
+<div class="ambient ambient-two"></div>
+
 <header class="top">
-  <div class="brand">
-    <img src="/static/vexora-logo.png" alt="VEXORA" class="brand-logo">
-  </div>
-  <span class="tag">بدون إعلانات</span>
+    <div class="brand">
+        <img src="/static/vexora-logo.png" alt="VEXORA" class="brand-logo">
+    </div>
+
+    <div class="header-status">
+        <span class="status-dot"></span>
+        <span>المحرك جاهز</span>
+    </div>
 </header>
 
-<main>
+<main class="container">
 
-<section class="hero">
-  <div class="eyebrow">منصة تنزيل الفيديوهات</div>
+    <section class="hero">
+        <div class="eyebrow">
+            <span class="eyebrow-line"></span>
+            SMART MEDIA ENGINE
+        </div>
 
-  <h1>
-    الفيديو اللي بدك إياه،
-    <br>
-    <em>بخطوات بسيطة.</em>
-  </h1>
+        <h1>
+            كل فيديو.<br>
+            <span>بكل بساطة.</span>
+        </h1>
 
-  <p>
-    الصق رابط الفيديو، افحص الجودات المتاحة،
-    وحمّل المحتوى بسهولة من المواقع المدعومة.
-  </p>
-</section>
+        <p class="hero-description">
+            محركك الذكي لتنزيل الفيديوهات من المواقع المدعومة،
+            بجودة تناسبك وتجربة استخدام مختلفة.
+        </p>
+    </section>
 
-<section class="panel">
+    <section class="panel">
 
-  <label for="url">رابط الفيديو</label>
+        <div class="panel-heading">
+            <div>
+                <span class="panel-kicker">START DOWNLOADING</span>
+                <h2>أدخل رابط الفيديو</h2>
+            </div>
 
-  <div class="urlrow">
-    <input
-      id="url"
-      type="url"
-      placeholder="https://example.com/video"
-      autocomplete="url"
-    >
-    <button id="check">فحص الرابط</button>
-  </div>
+            <div class="link-icon">
+                <svg viewBox="0 0 24 24" fill="none">
+                    <path d="M10 13.5L14 9.5M8.5 15L6.5 17C4.84 18.66 2.34 18.66 0.68 17C-.98 15.34-.98 12.84.68 11.18L5.18 6.68C6.84 5.02 9.34 5.02 11 6.68" transform="translate(3 1)" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+                    <path d="M13 10L15 8C16.66 6.34 19.16 6.34 20.82 8C22.48 9.66 22.48 12.16 20.82 13.82L16.32 18.32C14.66 19.98 12.16 19.98 10.5 18.32" transform="translate(-1 -1)" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+                </svg>
+            </div>
+        </div>
 
-  <div class="hint">
-    يدعم المواقع التي يتعرف عليها محرك yt-dlp.
-    ليس كل رابط مضمون العمل.
-  </div>
+        <div class="urlrow">
+            <input
+                id="url"
+                type="url"
+                placeholder="https://example.com/video..."
+                autocomplete="url"
+                dir="ltr"
+            >
 
-  <div id="status" class="status" role="status" aria-live="polite"></div>
+            <button id="check" class="primary">
+                <span>تحليل الرابط</span>
+                <svg viewBox="0 0 24 24" fill="none">
+                    <path d="M5 12H19M12 5L19 12L12 19"
+                        stroke="currentColor"
+                        stroke-width="1.8"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"/>
+                </svg>
+            </button>
+        </div>
 
-  <div id="result" class="result" hidden>
+        <p class="hint">
+            الصق رابط الفيديو واضغط تحليل الرابط لاستخراج الجودات المتاحة.
+        </p>
 
-    <div class="videohead">
-      <img id="thumb" alt="" hidden>
+        <div id="status" class="status" role="status" aria-live="polite"></div>
 
-      <div>
-        <h2 id="title"></h2>
-        <div id="duration" class="muted"></div>
-      </div>
+        <div id="result" class="result" hidden>
+
+            <div class="result-divider"></div>
+
+            <div class="videohead">
+                <img id="thumb" src="" alt="Video thumbnail" hidden>
+
+                <div class="video-info">
+                    <span class="panel-kicker">VIDEO DETECTED</span>
+                    <h3 id="title"></h3>
+                    <p id="duration" class="muted"></p>
+                </div>
+            </div>
+
+            <div class="quality-area">
+                <label for="quality">اختر جودة التنزيل</label>
+                <select id="quality">
+                    <option value="best">أفضل جودة متاحة</option>
+                </select>
+            </div>
+
+            <div class="actions">
+                <button id="download" class="primary download-button">
+                    <span>تنزيل الفيديو</span>
+                    <svg viewBox="0 0 24 24" fill="none">
+                        <path d="M12 3V15M7 10L12 15L17 10M5 19H19"
+                            stroke="currentColor"
+                            stroke-width="1.8"
+                            stroke-linecap="round"
+                            stroke-linejoin="round"/>
+                    </svg>
+                </button>
+
+                <button id="audio" class="secondary">
+                    <span>استخراج الصوت MP3</span>
+                </button>
+            </div>
+
+        </div>
+    </section>
+
+    <section class="features">
+
+        <div class="feature">
+            <div class="feature-icon">01</div>
+            <div>
+                <h3>محرك ذكي</h3>
+                <p>تحليل تلقائي للروابط المدعومة.</p>
+            </div>
+        </div>
+
+        <div class="feature">
+            <div class="feature-icon">02</div>
+            <div>
+                <h3>جودة تختارها</h3>
+                <p>اختر الجودة المناسبة من المتاح.</p>
+            </div>
+        </div>
+
+        <div class="feature">
+            <div class="feature-icon">03</div>
+            <div>
+                <h3>تجربة نظيفة</h3>
+                <p>واجهة بسيطة بدون إعلانات داخل الموقع.</p>
+            </div>
+        </div>
+
+    </section>
+
+    <div class="notice">
+        <span class="notice-symbol">i</span>
+        <p>
+            استخدم VEXORA لتنزيل المحتوى الذي تملك حق الوصول إليه
+            وتنزيله، مع الالتزام بشروط المواقع وحقوق النشر.
+        </p>
     </div>
-
-    <label for="quality">جودة الفيديو</label>
-    <select id="quality"></select>
-
-    <div class="actions">
-      <button id="download" class="primary">تنزيل الفيديو</button>
-      <button id="audio" class="secondary">تنزيل الصوت MP3</button>
-    </div>
-
-  </div>
-
-</section>
-
-<section class="features">
-
-  <div>
-    <b>01</b>
-    <strong>بدون إعلانات</strong>
-    <span>تجربة استخدام نظيفة وبسيطة.</span>
-  </div>
-
-  <div>
-    <b>02</b>
-    <strong>جودات متعددة</strong>
-    <span>اختر الجودة المتاحة للفيديو.</span>
-  </div>
-
-  <div>
-    <b>03</b>
-    <strong>سهولة الاستخدام</strong>
-    <span>افحص الرابط وحمّل مباشرة.</span>
-  </div>
-
-</section>
-
-<p class="notice">
-  استخدم الأداة لتنزيل المحتوى الذي تملكه أو لديك إذن بتنزيله.
-  لا تتجاوز أنظمة الحماية أو حقوق النشر أو قيود الوصول.
-</p>
 
 </main>
 
-<footer>
-  <strong>VEXORA</strong>
-  <span>مشروع مستقل غير تابع للمواقع التي يدعمها.</span>
+<footer class="footer">
+    <span>VEXORA</span>
+    <span>SMART MEDIA ENGINE</span>
+    <span>© 2026</span>
 </footer>
 
 <script src="/static/app.js"></script>
