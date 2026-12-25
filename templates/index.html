@@ -76,6 +76,23 @@
             font-size: 15px;
             background: linear-gradient(180deg, #2f9bff, #0a6fe8);
         }
+
+        /* منع المربع الأبيض الناتج عن التعبئة التلقائية */
+        .urlrow input:-webkit-autofill,
+        .urlrow input:-webkit-autofill:hover,
+        .urlrow input:-webkit-autofill:focus,
+        .urlrow input:-webkit-autofill:active {
+            -webkit-text-fill-color: #fff;
+            caret-color: #fff;
+            -webkit-background-clip: text;
+            background-clip: text;
+            transition: background-color 999999s ease-in-out 0s;
+        }
+
+        .urlrow input {
+            background-color: transparent !important;
+            color-scheme: dark;
+        }
     </style>
 </head>
 
