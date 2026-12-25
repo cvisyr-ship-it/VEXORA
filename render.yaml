@@ -19,4 +19,6 @@ services:
 
       - key: PYTHONUNBUFFERED
         value: "1"
-        
+
+      - key: VEXORA_EGRESS_PROXY
+        value: "http://127.0.0.1:3128"
