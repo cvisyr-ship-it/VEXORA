@@ -1,239 +1,297 @@
 
 const $ = id => document.getElementById(id);
+
 let currentUrl = '';
+let isBusy = false;
 
 function message(text, error = false) {
-  $('status').textContent = text;
-  $('status').className = 'status' + (error ? ' error' : '');
+    const status = $('status');
+    status.textContent = text;
+    status.className = 'status' + (error ? ' error' : '');
 }
 
-function humanSize(n) {
-  if (!n) return 'الحجم غير معروف';
-  const units = ['B', 'KB', 'MB', 'GB'];
-  let i = 0;
+function humanSize(bytes) {
+    if (!bytes || bytes <= 0) return 'الحجم غير معروف';
 
-  while (n >= 1024 && i < units.length - 1) {
-    n /= 1024;
-    i++;
-  }
+    const units = ['B', 'KB', 'MB', 'GB'];
+    let size = bytes;
+    let index = 0;
 
-  return n.toFixed(1) + ' ' + units[i];
+    while (size >= 1024 && index < units.length - 1) {
+        size /= 1024;
+        index++;
+    }
+
+    return size.toFixed(1) + ' ' + units[index];
 }
 
-function showProgress(loaded, total) {
-  const status = $('status');
-  status.className = 'status';
+function setBusy(value) {
+    isBusy = value;
+    $('check').disabled = value;
+    $('download').disabled = value;
+    $('audio').disabled = value;
+}
 
-  let percent = total ? Math.min(100, Math.round(loaded / total * 100)) : null;
+function formatDuration(seconds) {
+    if (!seconds) return '';
 
-  status.innerHTML = '';
+    const hours = Math.floor(seconds / 3600);
+    const minutes = Math.floor((seconds % 3600) / 60);
+    const remaining = seconds % 60;
 
-  const title = document.createElement('div');
-  title.textContent = percent === null
-    ? `جاري استلام الملف... ${humanSize(loaded)}`
-    : `جاري التنزيل... ${percent}%`;
+    if (hours > 0) {
+        return `المدة: ${hours}:${String(minutes).padStart(2, '0')}:${String(remaining).padStart(2, '0')}`;
+    }
 
-  const track = document.createElement('div');
-  track.style.cssText = `
-    width:100%;
-    height:10px;
-    background:#26364e;
-    border-radius:20px;
-    overflow:hidden;
-    margin-top:12px;
-  `;
+    return `المدة: ${minutes}:${String(remaining).padStart(2, '0')}`;
+}
 
-  const bar = document.createElement('div');
-  bar.style.cssText = `
-    height:100%;
-    width:${percent === null ? 35 : percent}%;
-    background:linear-gradient(90deg,#1685ff,#43a2ff);
-    border-radius:20px;
-    transition:width .2s ease;
-  `;
+function showProgress() {
+    let progress = document.getElementById('vexora-progress');
 
-  track.appendChild(bar);
+    if (!progress) {
+        progress = document.createElement('div');
+        progress.id = 'vexora-progress';
 
-  const details = document.createElement('small');
-  details.style.cssText = `
-    display:block;
-    color:#91a1b8;
-    margin-top:8px;
-  `;
+        progress.innerHTML = `
+            <div style="display:flex;justify-content:space-between;gap:10px;margin:15px 0 8px;font-size:11px;color:#aabbd2">
+                <span id="vexora-progress-label">جاري استلام الملف...</span>
+                <span id="vexora-progress-percent">0%</span>
+            </div>
+            <div style="height:6px;background:rgba(255,255,255,.09);border-radius:20px;overflow:hidden">
+                <div id="vexora-progress-bar" style="width:0%;height:100%;background:linear-gradient(90deg,#1765df,#70b5ff);border-radius:20px;transition:width .15s"></div>
+            </div>
+        `;
 
-  details.textContent = total
-    ? `${humanSize(loaded)} من ${humanSize(total)}`
-    : `تم استلام ${humanSize(loaded)}`;
+        $('result').appendChild(progress);
+    }
 
-  status.append(title, track, details);
+    progress.hidden = false;
+}
+
+function updateProgress(loaded, total) {
+    const bar = $('vexora-progress-bar');
+    const percent = $('vexora-progress-percent');
+    const label = $('vexora-progress-label');
+
+    if (!bar || !percent || !label) return;
+
+    if (total > 0) {
+        const value = Math.min(100, Math.round((loaded / total) * 100));
+
+        bar.style.width = value + '%';
+        percent.textContent = value + '%';
+        label.textContent = `تم استلام ${humanSize(loaded)} من ${humanSize(total)}`;
+    } else {
+        bar.style.width = '100%';
+        percent.textContent = humanSize(loaded);
+        label.textContent = 'جاري استلام الملف...';
+    }
+}
+
+function hideProgress() {
+    const progress = $('vexora-progress');
+    if (progress) progress.hidden = true;
 }
 
 async function inspect() {
-  const url = $('url').value.trim();
+    if (isBusy) return;
 
-  if (!url) {
-    message('الصق رابط الفيديو أولاً.', true);
-    return;
-  }
+    const url = $('url').value.trim();
 
-  currentUrl = url;
-  $('check').disabled = true;
-  $('result').hidden = true;
-
-  message('جاري فحص الرابط...');
-
-  try {
-    const r = await fetch('/api/info', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url })
-    });
-
-    const d = await r.json();
-
-    if (!r.ok) {
-      throw new Error(d.detail || 'تعذر فحص الرابط');
+    if (!url) {
+        message('الصق رابط الفيديو أولاً.', true);
+        return;
     }
 
-    $('title').textContent = d.title;
+    currentUrl = url;
 
-    $('duration').textContent = d.duration
-      ? `المدة: ${Math.floor(d.duration / 60)}:${String(d.duration % 60).padStart(2, '0')}`
-      : '';
+    setBusy(true);
+    $('result').hidden = true;
+    hideProgress();
 
-    const im = $('thumb');
+    message('جاري تحليل الرابط والتواصل مع المحرك...');
 
-    if (d.thumbnail) {
-      im.src = d.thumbnail;
-      im.hidden = false;
-    } else {
-      im.hidden = true;
+    try {
+        const response = await fetch('/api/info', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({ url })
+        });
+
+        const data = await response.json();
+
+        if (!response.ok) {
+            throw new Error(data.detail || 'تعذر تحليل الرابط.');
+        }
+
+        $('title').textContent = data.title || 'فيديو بدون عنوان';
+
+        $('duration').textContent = formatDuration(data.duration);
+
+        const thumbnail = $('thumb');
+
+        if (data.thumbnail) {
+            thumbnail.src = data.thumbnail;
+            thumbnail.hidden = false;
+        } else {
+            thumbnail.removeAttribute('src');
+            thumbnail.hidden = true;
+        }
+
+        const quality = $('quality');
+        quality.innerHTML = '';
+
+        const best = document.createElement('option');
+        best.value = 'best';
+        best.textContent = 'أفضل جودة متاحة';
+        quality.appendChild(best);
+
+        const formats = Array.isArray(data.formats) ? data.formats : [];
+
+        formats.forEach(format => {
+            const option = document.createElement('option');
+
+            option.value = format.id;
+            option.textContent =
+                (format.label || 'جودة غير محددة') +
+                (format.filesize ? ' • ' + humanSize(format.filesize) : '');
+
+            quality.appendChild(option);
+        });
+
+        $('result').hidden = false;
+
+        message('تم تحليل الفيديو بنجاح. اختر الجودة المناسبة.');
+
+    } catch (error) {
+        message(error.message || 'حدث خطأ أثناء التحليل.', true);
+    } finally {
+        setBusy(false);
     }
-
-    const sel = $('quality');
-    sel.innerHTML = '';
-
-    const best = document.createElement('option');
-    best.value = 'best';
-    best.textContent = 'أفضل جودة متاحة';
-    sel.append(best);
-
-    for (const f of d.formats || []) {
-      const o = document.createElement('option');
-      o.value = f.id;
-      o.textContent = f.label +
-        (f.filesize ? ' • ' + humanSize(f.filesize) : '');
-      sel.append(o);
-    }
-
-    $('result').hidden = false;
-    message('تم العثور على الفيديو. اختر الجودة المناسبة.');
-
-  } catch (e) {
-    message(e.message, true);
-  } finally {
-    $('check').disabled = false;
-  }
 }
 
-async function getFile(audio) {
-  const btn = audio ? $('audio') : $('download');
+async function getFile(audio = false) {
+    if (isBusy || !currentUrl) return;
 
-  btn.disabled = true;
-  $('check').disabled = true;
-  $('download').disabled = true;
-  $('audio').disabled = true;
+    setBusy(true);
+    showProgress();
 
-  message('جاري تجهيز الملف على الخادم، انتظر قليلاً...');
+    message(
+        audio
+            ? 'جاري تجهيز الصوت، قد يستغرق ذلك بعض الوقت...'
+            : 'جاري تجهيز الفيديو، قد يستغرق ذلك بعض الوقت...'
+    );
 
-  try {
-    const r = await fetch('/api/download', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        url: currentUrl,
-        format_id: audio ? 'best' : $('quality').value,
-        audio_only: audio
-      })
-    });
+    try {
+        const response = await fetch('/api/download', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+                url: currentUrl,
+                format_id: audio ? 'best' : $('quality').value,
+                audio_only: audio
+            })
+        });
 
-    if (!r.ok) {
-      let d = {};
-      try {
-        d = await r.json();
-      } catch {}
+        if (!response.ok) {
+            let data = {};
 
-      throw new Error(d.detail || 'فشل التنزيل');
+            try {
+                data = await response.json();
+            } catch {}
+
+            throw new Error(data.detail || 'فشل تجهيز الملف.');
+        }
+
+        if (!response.body) {
+            throw new Error('المتصفح لا يدعم استقبال الملف بهذه الطريقة.');
+        }
+
+        const total = Number(response.headers.get('Content-Length')) || 0;
+        const reader = response.body.getReader();
+
+        const chunks = [];
+        let loaded = 0;
+
+        while (true) {
+            const { done, value } = await reader.read();
+
+            if (done) break;
+
+            chunks.push(value);
+            loaded += value.length;
+
+            updateProgress(loaded, total);
+        }
+
+        const contentType =
+            response.headers.get('Content-Type') ||
+            (audio ? 'audio/mpeg' : 'video/mp4');
+
+        const blob = new Blob(chunks, { type: contentType });
+
+        if (!blob.size) {
+            throw new Error('الملف المستلم فارغ.');
+        }
+
+        const disposition = response.headers.get('Content-Disposition') || '';
+
+        let filename = audio ? 'VEXORA-audio.mp3' : 'VEXORA-video.mp4';
+
+        const match = disposition.match(
+            /filename\*=UTF-8''([^;]+)|filename="?([^";]+)"?/i
+        );
+
+        if (match) {
+            try {
+                filename = decodeURIComponent(match[1] || match[2]);
+            } catch {}
+        }
+
+        const downloadUrl = URL.createObjectURL(blob);
+        const anchor = document.createElement('a');
+
+        anchor.href = downloadUrl;
+        anchor.download = filename;
+
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+
+        setTimeout(() => URL.revokeObjectURL(downloadUrl), 30000);
+
+        updateProgress(blob.size, total || blob.size);
+
+        message('اكتمل التنزيل بنجاح.');
+
+    } catch (error) {
+        message(error.message || 'حدث خطأ أثناء التنزيل.', true);
+    } finally {
+        setBusy(false);
+        setTimeout(hideProgress, 3500);
     }
-
-    const total = Number(r.headers.get('Content-Length')) || 0;
-    let loaded = 0;
-    const chunks = [];
-
-    if (r.body && r.body.getReader) {
-      const reader = r.body.getReader();
-
-      while (true) {
-        const { done, value } = await reader.read();
-
-        if (done) break;
-
-        chunks.push(value);
-        loaded += value.length;
-
-        showProgress(loaded, total);
-      }
-    } else {
-      const blob = await r.blob();
-      chunks.push(blob);
-      loaded = blob.size;
-      showProgress(loaded, total || loaded);
-    }
-
-    const blob = new Blob(chunks, {
-      type: audio ? 'audio/mpeg' : 'video/mp4'
-    });
-
-    const disp = r.headers.get('Content-Disposition') || '';
-    let name = audio ? 'video.mp3' : 'video.mp4';
-
-    const m = disp.match(/filename\*=UTF-8''([^;]+)|filename="?([^";]+)"?/i);
-
-    if (m) {
-      try {
-        name = decodeURIComponent(m[1] || m[2]);
-      } catch {}
-    }
-
-    const a = document.createElement('a');
-    const u = URL.createObjectURL(blob);
-
-    a.href = u;
-    a.download = name;
-
-    document.body.append(a);
-    a.click();
-    a.remove();
-
-    setTimeout(() => URL.revokeObjectURL(u), 30000);
-
-    message('اكتمل التنزيل بنجاح!');
-
-  } catch (e) {
-    message(e.message, true);
-  } finally {
-    btn.disabled = false;
-    $('check').disabled = false;
-    $('download').disabled = false;
-    $('audio').disabled = false;
-  }
 }
 
 $('check').addEventListener('click', inspect);
 
-$('url').addEventListener('keydown', e => {
-  if (e.key === 'Enter') inspect();
+$('url').addEventListener('keydown', event => {
+    if (event.key === 'Enter') inspect();
 });
 
 $('download').addEventListener('click', () => getFile(false));
+
 $('audio').addEventListener('click', () => getFile(true));
+
+$('url').addEventListener('input', () => {
+    if ($('url').value.trim() !== currentUrl) {
+        currentUrl = '';
+        $('result').hidden = true;
+        hideProgress();
+        message('');
+    }
+});
