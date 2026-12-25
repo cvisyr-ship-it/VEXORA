@@ -295,3 +295,23 @@ $('url').addEventListener('input', () => {
         message('');
     }
 });
+
+$('paste').addEventListener('click', async () => {
+    if (isBusy) return;
+
+    try {
+        const text = (await navigator.clipboard.readText()).trim();
+
+        if (!text) {
+            message('الحافظة فارغة. انسخ الرابط أولاً.', true);
+            return;
+        }
+
+        $('url').value = text;
+        $('url').dispatchEvent(new Event('input'));
+        message('تم لصق الرابط.');
+    } catch (error) {
+        $('url').focus();
+        message('تعذر اللصق التلقائي. اضغط مطولاً على الخانة واختر لصق.', true);
+    }
+});
