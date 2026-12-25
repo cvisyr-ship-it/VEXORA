@@ -1,5 +1,6 @@
 
 import os
+import asyncio
 import re
 import time
 import shutil
@@ -21,7 +22,6 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, HttpUrl, Field
-from starlette.background import BackgroundTask
 
 
 # ==========================================
@@ -35,6 +35,8 @@ STATIC_DIR = APP_DIR / "static"
 MAX_FILE_SIZE = 500 * 1024 * 1024
 MAX_DOWNLOADS = int(os.getenv("VEXORA_MAX_DOWNLOADS", "3"))
 MAX_INFO_REQUESTS = 4
+MAX_DOWNLOAD_SECONDS = 10 * 60
+MAX_SEND_SECONDS = 30 * 60
 
 # (عدد الطلبات المسموح، خلال كم ثانية) لكل زائر
 RATE_LIMITS = {
@@ -283,12 +285,42 @@ def validate_url(url: str):
 # DOWNLOAD SIZE LIMIT
 # ==========================================
 
-def make_size_limit_hook():
+def directory_size(path):
+    total = 0
+
+    for item in Path(path).rglob("*"):
+        try:
+            if item.is_file():
+                total += item.stat().st_size
+        except OSError:
+            pass
+
+    return total
+
+
+def make_size_limit_hook(temp_dir):
     tracked = {}
+    deadline = time.monotonic() + MAX_DOWNLOAD_SECONDS
+    last_disk_check = 0.0
 
     def hook(data):
+        nonlocal last_disk_check
+        now = time.monotonic()
+
+        if now > deadline:
+            raise yt_dlp.utils.DownloadError("VEXORA_TIMEOUT")
+
         if data.get("status") != "downloading":
             return
+
+        # فحص الحجم الفعلي على القرص مرة كل ثانية
+        if now - last_disk_check >= 1:
+            last_disk_check = now
+
+            if directory_size(temp_dir) > MAX_FILE_SIZE:
+                raise yt_dlp.utils.DownloadError(
+                    "VEXORA_MAX_FILE_SIZE"
+                )
 
         filename = data.get("filename")
 
@@ -362,6 +394,9 @@ def friendly_error(error):
 
     if "sign in to confirm" in text or "not a bot" in text:
         return "الموقع رفض طلب الخادم. جرّب رابطاً آخر أو أعد المحاولة لاحقاً."
+
+    if "vexora_timeout" in text:
+        return "استغرق التنزيل وقتاً أطول من المسموح. جرّب جودة أقل."
 
     if "vexora_protocol" in text:
         return "نوع هذا البث غير مدعوم."
@@ -465,6 +500,32 @@ def cleanup_download(temp_dir):
         shutil.rmtree(temp_dir, ignore_errors=True)
     finally:
         DOWNLOAD_LIMIT.release()
+
+
+class CleanupFileResponse(FileResponse):
+    """ينظف الملفات ويحرر خانة التنزيل حتى لو انقطع الإرسال."""
+
+    def __init__(self, *args, temp_dir, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.temp_dir = temp_dir
+
+    async def __call__(self, scope, receive, send):
+        try:
+            await asyncio.wait_for(
+                super().__call__(scope, receive, send),
+                timeout=MAX_SEND_SECONDS
+            )
+        finally:
+            cleanup_download(self.temp_dir)
+
+
+def remove_old_temp_dirs():
+    # بقايا تشغيل سابق توقف فجأة
+    for path in Path(tempfile.gettempdir()).glob("vexora_*"):
+        shutil.rmtree(path, ignore_errors=True)
+
+
+remove_old_temp_dirs()
 
 
 # ==========================================
@@ -616,15 +677,15 @@ def download_video(request: DownloadRequest, http_request: Request):
             raise HTTPException(400, "البث المباشر غير مدعوم.")
 
         options = ydl_base()
+        size_hook = make_size_limit_hook(temp_dir)
 
         options.update({
             "outtmpl": output_template,
             "windowsfilenames": True,
             "trim_file_name": 120,
             "overwrites": True,
-            "progress_hooks": [
-                make_size_limit_hook()
-            ]
+            "progress_hooks": [size_hook],
+            "postprocessor_hooks": [size_hook]
         })
 
         if request.audio_only:
@@ -725,14 +786,11 @@ def download_video(request: DownloadRequest, http_request: Request):
                 "VEXORA-video" + extension
             )
 
-        response = FileResponse(
+        response = CleanupFileResponse(
             path=str(output_file),
             media_type=media_type,
             filename=download_name,
-            background=BackgroundTask(
-                cleanup_download,
-                temp_dir
-            )
+            temp_dir=temp_dir
         )
 
         handed_to_response = True
