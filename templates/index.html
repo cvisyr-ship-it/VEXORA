@@ -1,26 +1,122 @@
+
 <!doctype html>
 <html lang="ar" dir="rtl">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#101827"><meta name="description" content="نزّلها - أداة بسيطة لتنزيل الفيديوهات من المواقع المدعومة بدون إعلانات.">
-<title>نزّلها | تنزيل الفيديوهات</title><link rel="stylesheet" href="/static/style.css">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#101827">
+<meta name="description" content="VEXORA - حمّل الفيديوهات من المواقع المدعومة بسهولة وبدون إعلانات.">
+
+<title>VEXORA | تنزيل الفيديوهات</title>
+
+<link rel="stylesheet" href="/static/style.css">
 </head>
+
 <body>
-<header class="top"><div class="brand"><span class="logo">↓</span><span>نزّلها</span></div><span class="tag">بدون إعلانات</span></header>
+
+<header class="top">
+  <div class="brand">
+    <img src="/static/vexora-logo.png" alt="VEXORA" class="brand-logo">
+  </div>
+  <span class="tag">بدون إعلانات</span>
+</header>
+
 <main>
-<section class="hero"><div class="eyebrow">أداة تنزيل بسيطة وآمنة</div><h1>الفيديو اللي بدك إياه،<br><em>بخطوة واحدة.</em></h1><p>الصق رابط فيديو عام من أحد المواقع المدعومة، واعرض الجودات المتاحة قبل التنزيل.</p></section>
-<section class="panel">
-<label for="url">رابط الفيديو</label><div class="urlrow"><input id="url" type="url" placeholder="https://example.com/video" autocomplete="url"><button id="check">فحص الرابط</button></div>
-<div class="hint">يدعم المواقع التي يتعرف عليها محرك yt-dlp. ليس كل رابط مضمون العمل.</div>
-<div id="status" class="status" role="status" aria-live="polite"></div>
-<div id="result" class="result" hidden>
-<div class="videohead"><img id="thumb" alt="" hidden><div><h2 id="title"></h2><div id="duration" class="muted"></div></div></div>
-<label for="quality">جودة الفيديو</label><select id="quality"></select>
-<div class="actions"><button id="download" class="primary">تنزيل الفيديو</button><button id="audio" class="secondary">تنزيل الصوت MP3</button></div>
-</div>
+
+<section class="hero">
+  <div class="eyebrow">منصة تنزيل الفيديوهات</div>
+
+  <h1>
+    الفيديو اللي بدك إياه،
+    <br>
+    <em>بخطوات بسيطة.</em>
+  </h1>
+
+  <p>
+    الصق رابط الفيديو، افحص الجودات المتاحة،
+    وحمّل المحتوى بسهولة من المواقع المدعومة.
+  </p>
 </section>
-<section class="features"><div><b>✦</b><strong>بدون إعلانات</strong><span>واجهة نظيفة بلا نوافذ منبثقة.</span></div><div><b>⌁</b><strong>اختر الجودة</strong><span>الجودات المتاحة تظهر حسب المصدر.</span></div><div><b>⌑</b><strong>ملفات مؤقتة</strong><span>تُحذف ملفات التنزيل بعد إرسالها.</span></div></section>
-<p class="notice">استخدم الأداة لتنزيل المحتوى الذي تملكه أو لديك إذن بتنزيله. لا تتجاوز أنظمة الحماية أو حقوق النشر أو قيود الوصول.</p>
-</main><footer>نزّلها · مشروع مستقل غير تابع للمواقع التي يدعمها</footer>
+
+<section class="panel">
+
+  <label for="url">رابط الفيديو</label>
+
+  <div class="urlrow">
+    <input
+      id="url"
+      type="url"
+      placeholder="https://example.com/video"
+      autocomplete="url"
+    >
+    <button id="check">فحص الرابط</button>
+  </div>
+
+  <div class="hint">
+    يدعم المواقع التي يتعرف عليها محرك yt-dlp.
+    ليس كل رابط مضمون العمل.
+  </div>
+
+  <div id="status" class="status" role="status" aria-live="polite"></div>
+
+  <div id="result" class="result" hidden>
+
+    <div class="videohead">
+      <img id="thumb" alt="" hidden>
+
+      <div>
+        <h2 id="title"></h2>
+        <div id="duration" class="muted"></div>
+      </div>
+    </div>
+
+    <label for="quality">جودة الفيديو</label>
+    <select id="quality"></select>
+
+    <div class="actions">
+      <button id="download" class="primary">تنزيل الفيديو</button>
+      <button id="audio" class="secondary">تنزيل الصوت MP3</button>
+    </div>
+
+  </div>
+
+</section>
+
+<section class="features">
+
+  <div>
+    <b>01</b>
+    <strong>بدون إعلانات</strong>
+    <span>تجربة استخدام نظيفة وبسيطة.</span>
+  </div>
+
+  <div>
+    <b>02</b>
+    <strong>جودات متعددة</strong>
+    <span>اختر الجودة المتاحة للفيديو.</span>
+  </div>
+
+  <div>
+    <b>03</b>
+    <strong>سهولة الاستخدام</strong>
+    <span>افحص الرابط وحمّل مباشرة.</span>
+  </div>
+
+</section>
+
+<p class="notice">
+  استخدم الأداة لتنزيل المحتوى الذي تملكه أو لديك إذن بتنزيله.
+  لا تتجاوز أنظمة الحماية أو حقوق النشر أو قيود الوصول.
+</p>
+
+</main>
+
+<footer>
+  <strong>VEXORA</strong>
+  <span>مشروع مستقل غير تابع للمواقع التي يدعمها.</span>
+</footer>
+
 <script src="/static/app.js"></script>
-</body></html>
+
+</body>
+</html>
