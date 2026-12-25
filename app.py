@@ -1,5 +1,7 @@
 
 import os
+import json
+import subprocess
 import asyncio
 import re
 import time
@@ -9,7 +11,6 @@ import tempfile
 import logging
 import ipaddress
 import threading
-import mimetypes
 
 from collections import deque
 
@@ -492,6 +493,66 @@ def extract_formats(info):
 
 
 # ==========================================
+# OUTPUT FILE VERIFICATION
+# ==========================================
+
+# الامتداد -> (نوع المحتوى، صيغ الحاوية المقبولة)
+VIDEO_TYPES = {
+    ".mp4": ("video/mp4", {"mp4", "mov", "mpegts"}),
+    ".mov": ("video/quicktime", {"mov", "mp4"}),
+    ".webm": ("video/webm", {"webm", "matroska"}),
+    ".mkv": ("video/x-matroska", {"matroska", "webm"}),
+    ".flv": ("video/x-flv", {"flv"}),
+}
+
+
+def verify_media(path, audio_only):
+    """يتأكد من محتوى الملف الفعلي ويعيد نوعه، وإلا يرفضه."""
+    rejected = HTTPException(500, "الملف الناتج ليس ملف وسائط صالحاً.")
+    extension = path.suffix.lower()
+
+    try:
+        result = subprocess.run(
+            [
+                "ffprobe", "-v", "error",
+                # لا يسمح لملف مشبوه بفتح اتصالات شبكة
+                "-protocol_whitelist", "file",
+                "-show_entries",
+                "format=format_name:stream=codec_type:stream_disposition=attached_pic",
+                "-of", "json", str(path)
+            ],
+            capture_output=True,
+            timeout=30,
+            check=True
+        )
+
+        data = json.loads(result.stdout)
+        containers = set(data["format"]["format_name"].split(","))
+
+        kinds = {
+            stream.get("codec_type")
+            for stream in data.get("streams", [])
+            if not stream.get("disposition", {}).get("attached_pic")
+        }
+
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError):
+        raise rejected
+
+    if audio_only:
+        if extension == ".mp3" and "mp3" in containers and "audio" in kinds:
+            return "audio/mpeg"
+
+        raise rejected
+
+    expected = VIDEO_TYPES.get(extension)
+
+    if expected and containers & expected[1] and "video" in kinds:
+        return expected[0]
+
+    raise rejected
+
+
+# ==========================================
 # TEMP FILE CLEANUP
 # ==========================================
 
@@ -766,25 +827,12 @@ def download_video(request: DownloadRequest, http_request: Request):
 
         extension = output_file.suffix.lower()
 
+        media_type = verify_media(output_file, request.audio_only)
+
         if request.audio_only:
-            if extension != ".mp3":
-                raise HTTPException(
-                    500,
-                    "تعذر إنشاء ملف الصوت بصيغة MP3."
-                )
-
-            media_type = "audio/mpeg"
             download_name = "VEXORA-audio.mp3"
-
         else:
-            media_type = (
-                mimetypes.guess_type(output_file.name)[0]
-                or "application/octet-stream"
-            )
-
-            download_name = (
-                "VEXORA-video" + extension
-            )
+            download_name = "VEXORA-video" + extension
 
         response = CleanupFileResponse(
             path=str(output_file),
