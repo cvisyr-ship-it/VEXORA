@@ -1,6 +1,22 @@
+
 services:
   - type: web
-    name: nazelha
+    name: vexora
     runtime: docker
     plan: free
+    region: frankfurt
+
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+
     healthCheckPath: /health
+
+    autoDeploy: false
+
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.11"
+
+      - key: PYTHONUNBUFFERED
+        value: "1"
+        
