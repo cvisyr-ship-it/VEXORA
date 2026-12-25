@@ -7,6 +7,7 @@ import tempfile
 import logging
 import ipaddress
 import threading
+import mimetypes
 
 from pathlib import Path
 from urllib.parse import urlparse
@@ -18,6 +19,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, HttpUrl, Field
 from starlette.background import BackgroundTask
+
 
 # ==========================================
 # VEXORA - SMART MEDIA ENGINE
@@ -63,80 +65,175 @@ class DownloadRequest(BaseModel):
 
 
 # ==========================================
-# TEMP FILE CLEANUP
+# SECURE OUTBOUND PROXY
 # ==========================================
 
-def cleanup_download(temp_dir):
-    shutil.rmtree(temp_dir, ignore_errors=True)
-    DOWNLOAD_LIMIT.release()
+def get_secure_proxy():
+    proxy = os.getenv("VEXORA_EGRESS_PROXY", "").strip()
 
-
-# ==========================================
-# URL SECURITY
-# ==========================================
-
-def validate_url(url: str):
-    parsed = urlparse(url)
-
-    if parsed.scheme not in ("http", "https"):
-        raise HTTPException(400, "يسمح فقط بروابط HTTP وHTTPS.")
-
-    if not parsed.hostname:
-        raise HTTPException(400, "الرابط غير صالح.")
-
-    if parsed.username or parsed.password:
-        raise HTTPException(400, "الروابط التي تحتوي بيانات دخول غير مسموحة.")
-
-    if parsed.port not in (None, 80, 443):
-        raise HTTPException(400, "منفذ الاتصال غير مسموح.")
-
-    host = parsed.hostname.lower().rstrip(".")
-
-    blocked_names = (
-        "localhost",
-        "local",
-        "internal",
-        "test",
-        "invalid"
-    )
-
-    if host == "localhost" or any(
-        host.endswith("." + name)
-        for name in blocked_names
-    ):
-        raise HTTPException(400, "هذا العنوان غير مسموح.")
-
-    try:
-        addresses = socket.getaddrinfo(
-            host,
-            None,
-            type=socket.SOCK_STREAM
+    if not proxy:
+        raise HTTPException(
+            503,
+            "خدمة الاتصالات الآمنة غير مهيأة على الخادم."
         )
 
-        if not addresses:
-            raise ValueError("No DNS addresses")
+    parsed = urlparse(proxy)
 
-        for address in addresses:
-            ip = ipaddress.ip_address(
-                address[4][0].split("%")[0]
+    if parsed.scheme not in ("http", "https", "socks5", "socks5h"):
+        raise HTTPException(
+            503,
+            "إعداد وسيط الاتصالات غير صالح."
+        )
+
+    if not parsed.hostname:
+        raise HTTPException(
+            503,
+            "إعداد وسيط الاتصالات غير مكتمل."
+        )
+
+    return proxy
+
+
+# ==========================================
+# URL SECURITY - INITIAL VALIDATION
+# ==========================================
+
+BLOCKED_SUFFIXES = (
+    "localhost",
+    "local",
+    "internal",
+    "test",
+    "invalid",
+    "localdomain",
+)
+
+def validate_url(url: str):
+    try:
+        parsed = urlparse(url)
+
+        if parsed.scheme not in ("http", "https"):
+            raise HTTPException(
+                400,
+                "يسمح فقط بروابط HTTP وHTTPS."
             )
 
-            if not ip.is_global:
+        if not parsed.hostname:
+            raise HTTPException(400, "الرابط غير صالح.")
+
+        if parsed.username or parsed.password:
+            raise HTTPException(
+                400,
+                "الروابط التي تحتوي بيانات دخول غير مسموحة."
+            )
+
+        if parsed.port not in (None, 80, 443):
+            raise HTTPException(
+                400,
+                "منفذ الاتصال غير مسموح."
+            )
+
+        host = parsed.hostname.lower().rstrip(".")
+
+        if "%" in host:
+            raise HTTPException(400, "اسم المضيف غير صالح.")
+
+        if (
+            host in BLOCKED_SUFFIXES
+            or any(
+                host.endswith("." + suffix)
+                for suffix in BLOCKED_SUFFIXES
+            )
+        ):
+            raise HTTPException(
+                400,
+                "هذا العنوان غير مسموح."
+            )
+
+        try:
+            literal_ip = ipaddress.ip_address(host)
+            addresses = [literal_ip]
+
+        except ValueError:
+            try:
+                results = socket.getaddrinfo(
+                    host,
+                    None,
+                    type=socket.SOCK_STREAM
+                )
+
+                addresses = [
+                    ipaddress.ip_address(
+                        item[4][0].split("%")[0]
+                    )
+                    for item in results
+                ]
+
+            except Exception:
                 raise HTTPException(
                     400,
-                    "عنوان الخادم غير مسموح."
+                    "تعذر التحقق من عنوان الموقع."
                 )
+
+        if not addresses:
+            raise HTTPException(
+                400,
+                "لم يتم العثور على عنوان للموقع."
+            )
+
+        if any(not address.is_global for address in addresses):
+            raise HTTPException(
+                400,
+                "عنوان الخادم غير مسموح."
+            )
+
+        return url
 
     except HTTPException:
         raise
 
-    except Exception:
+    except ValueError:
         raise HTTPException(
             400,
-            "تعذر التحقق من عنوان الموقع."
+            "الرابط أو منفذ الاتصال غير صالح."
         )
 
-    return url
+
+# ==========================================
+# DOWNLOAD SIZE LIMIT
+# ==========================================
+
+def make_size_limit_hook():
+    tracked = {}
+
+    def hook(data):
+        if data.get("status") != "downloading":
+            return
+
+        filename = data.get("filename")
+
+        if not filename:
+            return
+
+        downloaded = data.get("downloaded_bytes", 0)
+
+        try:
+            downloaded = max(0, int(downloaded))
+        except (TypeError, ValueError):
+            return
+
+        tracked[filename] = max(
+            tracked.get(filename, 0),
+            downloaded
+        )
+
+        total_downloaded = sum(tracked.values())
+
+        if total_downloaded > MAX_FILE_SIZE:
+            raise yt_dlp.utils.DownloadError(
+                "VEXORA_MAX_FILE_SIZE"
+            )
+
+    return hook
 
 
 # ==========================================
@@ -144,6 +241,8 @@ def validate_url(url: str):
 # ==========================================
 
 def ydl_base():
+    proxy = get_secure_proxy()
+
     return {
         "quiet": True,
         "no_warnings": True,
@@ -154,6 +253,7 @@ def ydl_base():
         "cachedir": False,
         "ignoreerrors": False,
         "max_filesize": MAX_FILE_SIZE,
+        "proxy": proxy,
         "http_headers": {
             "User-Agent": (
                 "Mozilla/5.0 "
@@ -172,6 +272,9 @@ def ydl_base():
 
 def friendly_error(error):
     text = str(error).lower()
+
+    if "vexora_max_file_size" in text:
+        return "حجم التنزيل تجاوز الحد المسموح وهو 500 ميجابايت."
 
     if "sign in to confirm" in text or "not a bot" in text:
         return "الموقع رفض طلب الخادم. جرّب رابطاً آخر أو أعد المحاولة لاحقاً."
@@ -262,6 +365,17 @@ def extract_formats(info):
 
 
 # ==========================================
+# TEMP FILE CLEANUP
+# ==========================================
+
+def cleanup_download(temp_dir):
+    try:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+    finally:
+        DOWNLOAD_LIMIT.release()
+
+
+# ==========================================
 # MAIN PAGE
 # ==========================================
 
@@ -270,7 +384,10 @@ def home():
     index_file = TEMPLATE_DIR / "index.html"
 
     if not index_file.exists():
-        raise HTTPException(500, "ملف الواجهة غير موجود.")
+        raise HTTPException(
+            500,
+            "ملف الواجهة غير موجود."
+        )
 
     return index_file.read_text(encoding="utf-8")
 
@@ -284,7 +401,10 @@ def health():
     return {
         "status": "online",
         "engine": "VEXORA",
-        "version": "2.0"
+        "version": "2.0",
+        "secure_proxy_configured": bool(
+            os.getenv("VEXORA_EGRESS_PROXY", "").strip()
+        )
     }
 
 
@@ -358,7 +478,10 @@ def download_video(request: DownloadRequest):
         r"[A-Za-z0-9_-]{1,80}",
         format_id
     ):
-        raise HTTPException(400, "اختيار الجودة غير صالح.")
+        raise HTTPException(
+            400,
+            "اختيار الجودة غير صالح."
+        )
 
     if not DOWNLOAD_LIMIT.acquire(blocking=False):
         raise HTTPException(
@@ -382,7 +505,10 @@ def download_video(request: DownloadRequest):
             "outtmpl": output_template,
             "windowsfilenames": True,
             "trim_file_name": 120,
-            "overwrites": True
+            "overwrites": True,
+            "progress_hooks": [
+                make_size_limit_hook()
+            ]
         })
 
         if request.audio_only:
@@ -426,7 +552,9 @@ def download_video(request: DownloadRequest):
                 if has_audio:
                     options["format"] = format_id
                 else:
-                    options["format"] = format_id + "+bestaudio/best"
+                    options["format"] = (
+                        format_id + "+bestaudio/best"
+                    )
 
             options["merge_output_format"] = "mp4"
 
@@ -454,7 +582,10 @@ def download_video(request: DownloadRequest):
         file_size = output_file.stat().st_size
 
         if file_size <= 0:
-            raise HTTPException(500, "الملف الناتج فارغ.")
+            raise HTTPException(
+                500,
+                "الملف الناتج فارغ."
+            )
 
         if file_size > MAX_FILE_SIZE:
             raise HTTPException(
@@ -462,20 +593,32 @@ def download_video(request: DownloadRequest):
                 "حجم الملف يتجاوز 500 ميجابايت."
             )
 
-        media_type = (
-            "audio/mpeg"
-            if request.audio_only
-            else "video/mp4"
-        )
+        extension = output_file.suffix.lower()
+
+        if request.audio_only:
+            if extension != ".mp3":
+                raise HTTPException(
+                    500,
+                    "تعذر إنشاء ملف الصوت بصيغة MP3."
+                )
+
+            media_type = "audio/mpeg"
+            download_name = "VEXORA-audio.mp3"
+
+        else:
+            media_type = (
+                mimetypes.guess_type(output_file.name)[0]
+                or "application/octet-stream"
+            )
+
+            download_name = (
+                "VEXORA-video" + extension
+            )
 
         response = FileResponse(
             path=str(output_file),
             media_type=media_type,
-            filename=(
-                "VEXORA-audio.mp3"
-                if request.audio_only
-                else "VEXORA-video.mp4"
-            ),
+            filename=download_name,
             background=BackgroundTask(
                 cleanup_download,
                 temp_dir
