@@ -1,27 +1,36 @@
 
 import os
 import re
-import tempfile
 import shutil
+import socket
+import tempfile
 import logging
 import ipaddress
 
 from pathlib import Path
 from urllib.parse import urlparse
 
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import HTMLResponse, FileResponse
-from fastapi.staticfiles import StaticFiles
-from starlette.background import BackgroundTask
-from pydantic import BaseModel
 import yt_dlp
 
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, HttpUrl, Field
+from starlette.background import BackgroundTask
 
-# إعداد السجلات
-logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger("vexora")
+# ==========================================
+# VEXORA - SMART MEDIA ENGINE
+# ==========================================
 
 APP_DIR = Path(__file__).parent
+TEMPLATE_DIR = APP_DIR / "templates"
+STATIC_DIR = APP_DIR / "static"
+
+MAX_FILE_SIZE = 500 * 1024 * 1024
+MAX_DOWNLOADS = 2
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger("VEXORA")
 
 app = FastAPI(
     title="VEXORA",
@@ -31,53 +40,115 @@ app = FastAPI(
 
 app.mount(
     "/static",
-    StaticFiles(directory=APP_DIR / "static"),
+    StaticFiles(directory=str(STATIC_DIR)),
     name="static"
 )
 
+DOWNLOAD_LIMIT = __import__("threading").BoundedSemaphore(
+    MAX_DOWNLOADS
+)
+
+
+# ==========================================
+# REQUEST MODELS
+# ==========================================
 
 class URLRequest(BaseModel):
-    url: str
+    url: HttpUrl
 
 
 class DownloadRequest(BaseModel):
-    url: str
-    format_id: str = "best"
+    url: HttpUrl
+    format_id: str = Field(default="best", max_length=80)
     audio_only: bool = False
 
 
-def validate_url(raw: str):
+# ==========================================
+# URL SECURITY
+# ==========================================
+
+def validate_url(url: str):
+    parsed = urlparse(url)
+
+    if parsed.scheme not in ("http", "https"):
+        raise HTTPException(
+            400,
+            "يسمح فقط بروابط HTTP وHTTPS."
+        )
+
+    if not parsed.hostname:
+        raise HTTPException(
+            400,
+            "الرابط غير صالح."
+        )
+
+    if parsed.username or parsed.password:
+        raise HTTPException(
+            400,
+            "الروابط التي تحتوي بيانات دخول غير مسموحة."
+        )
+
+    if parsed.port not in (None, 80, 443):
+        raise HTTPException(
+            400,
+            "منفذ الاتصال غير مسموح."
+        )
+
+    host = parsed.hostname.lower().rstrip(".")
+
+    blocked_names = (
+        "localhost",
+        "local",
+        "internal",
+        "test",
+        "invalid"
+    )
+
+    if host == "localhost" or any(
+        host.endswith("." + name)
+        for name in blocked_names
+    ):
+        raise HTTPException(
+            400,
+            "هذا العنوان غير مسموح."
+        )
+
     try:
-        parsed = urlparse(raw.strip())
+        addresses = socket.getaddrinfo(
+            host,
+            None,
+            type=socket.SOCK_STREAM
+        )
 
-        if parsed.scheme not in ("http", "https") or not parsed.hostname:
-            raise ValueError()
+        if not addresses:
+            raise ValueError("No DNS addresses")
 
-        host = parsed.hostname.lower()
+        for address in addresses:
+            ip = ipaddress.ip_address(
+                address[4][0].split("%")[0]
+            )
 
-        if (
-            host == "localhost"
-            or host.endswith(".localhost")
-            or host.endswith(".local")
-        ):
-            raise ValueError()
+            if not ip.is_global:
+                raise HTTPException(
+                    400,
+                    "عنوان الخادم غير مسموح."
+                )
 
-        try:
-            ip = ipaddress.ip_address(host)
-        except ValueError:
-            ip = None
-
-        if ip is not None and not ip.is_global:
-            raise ValueError()
-
-        return raw.strip()
+    except HTTPException:
+        raise
 
     except Exception:
         raise HTTPException(
             400,
-            "الرابط غير صالح. استخدم رابط فيديو عام يبدأ بـ http أو https."
+            "تعذر التحقق من عنوان الموقع."
         )
 
+    return url
+
+
+# ==========================================
+# YT-DLP ENGINE
+# ==========================================
 
 def ydl_base():
     return {
@@ -85,229 +156,379 @@ def ydl_base():
         "no_warnings": True,
         "noplaylist": True,
         "socket_timeout": 20,
-        "retries": 1,
-        "extractor_retries": 1,
+        "retries": 2,
+        "fragment_retries": 2,
         "cachedir": False,
+        "ignoreerrors": False,
+        "max_filesize": MAX_FILE_SIZE,
         "http_headers": {
-            "User-Agent": "Mozilla/5.0 (compatible; VEXORA/1.0)"
-        },
-        "max_filesize": 500 * 1024 * 1024
+            "User-Agent": (
+                "Mozilla/5.0 "
+                "(Windows NT 10.0; Win64; x64) "
+                "AppleWebKit/537.36 "
+                "(KHTML, like Gecko) "
+                "Chrome/131.0.0.0 Safari/537.36"
+            )
+        }
     }
 
 
-def friendly_error(error):
-    msg = str(error).lower()
+# ==========================================
+# ERROR HANDLING
+# ==========================================
 
-    if (
-        "sign in to confirm you're not a bot" in msg
-        or "confirm you're not a bot" in msg
-        or "not a bot" in msg
-    ):
+def friendly_error(error):
+    text = str(error).lower()
+
+    if "sign in to confirm" in text or "not a bot" in text:
         return (
-            "YouTube رفض طلب التنزيل من الخادم وطلب التحقق. "
-            "جرّب رابطاً من موقع آخر أو حاول لاحقاً."
+            "الموقع رفض طلب الخادم. "
+            "جرّب رابطاً آخر أو أعد المحاولة لاحقاً."
         )
 
-    if "unsupported url" in msg:
+    if "unsupported url" in text:
         return "هذا الموقع أو الرابط غير مدعوم حالياً."
 
-    if "private video" in msg:
+    if "private video" in text:
         return "هذا الفيديو خاص ولا يمكن الوصول إليه."
 
-    if "login required" in msg or "sign in" in msg:
-        return "الفيديو يتطلب تسجيل دخول ولا يمكن جلبه من هنا."
+    if "login required" in text or "authentication" in text:
+        return "هذا المحتوى يتطلب تسجيل دخول."
 
-    if "video unavailable" in msg:
-        return "الفيديو غير متاح حالياً أو تم حذفه."
+    if "video unavailable" in text:
+        return "الفيديو غير متاح حالياً."
 
-    if "http error 403" in msg or "403 forbidden" in msg:
-        return "الموقع رفض الوصول إلى الفيديو."
+    if "http error 403" in text:
+        return "الموقع رفض طلب التنزيل."
 
-    if "max-filesize" in msg or "file is larger than" in msg:
+    if "max filesize" in text or "file is larger" in text:
         return "حجم الفيديو يتجاوز الحد المسموح به."
 
-    return "تعذّر معالجة الفيديو. تأكد من الرابط وحاول مرة أخرى."
+    if "ffmpeg" in text:
+        return "تعذرت معالجة الملف. تحقق من أدوات معالجة الفيديو."
 
+    return "تعذر إكمال العملية. جرّب رابطاً آخر."
+
+
+# ==========================================
+# VIDEO FORMAT EXTRACTION
+# ==========================================
+
+def extract_formats(info):
+    formats = info.get("formats") or []
+
+    selected = {}
+
+    for item in formats:
+        if item.get("vcodec") in (None, "none"):
+            continue
+
+        format_id = str(item.get("format_id", ""))
+
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", format_id):
+            continue
+
+        height = item.get("height") or 0
+        has_audio = item.get("acodec") not in (None, "none")
+        filesize = (
+            item.get("filesize")
+            or item.get("filesize_approx")
+            or 0
+        )
+
+        if not height:
+            continue
+
+        key = (height, has_audio)
+
+        candidate = {
+            "id": format_id,
+            "height": height,
+            "has_audio": has_audio,
+            "filesize": filesize,
+            "ext": item.get("ext") or "video",
+            "label": (
+                f"{height}p"
+                + (" • فيديو وصوت" if has_audio else " • فيديو فقط")
+            )
+        }
+
+        previous = selected.get(key)
+
+        if previous is None:
+            selected[key] = candidate
+
+        elif filesize > previous["filesize"]:
+            selected[key] = candidate
+
+    result = list(selected.values())
+
+    result.sort(
+        key=lambda item: (
+            item["height"],
+            item["has_audio"]
+        ),
+        reverse=True
+    )
+
+    return result[:12]
+
+
+# ==========================================
+# MAIN PAGE
+# ==========================================
 
 @app.get("/", response_class=HTMLResponse)
 def home():
-    return (
-        APP_DIR / "templates" / "index.html"
-    ).read_text(encoding="utf-8")
+    index_file = TEMPLATE_DIR / "index.html"
 
+    if not index_file.exists():
+        raise HTTPException(
+            500,
+            "ملف الواجهة غير موجود."
+        )
+
+    return index_file.read_text(encoding="utf-8")
+
+
+# ==========================================
+# HEALTH CHECK
+# ==========================================
 
 @app.get("/health")
 def health():
-    return {"ok": True, "service": "VEXORA"}
+    return {
+        "status": "online",
+        "engine": "VEXORA",
+        "version": "2.0"
+    }
 
+
+# ==========================================
+# VIDEO INFORMATION
+# ==========================================
 
 @app.post("/api/info")
-def info(req: URLRequest):
-    url = validate_url(req.url)
+def video_info(request: URLRequest):
+    url = validate_url(str(request.url))
 
     try:
-        opts = ydl_base()
+        options = ydl_base()
 
-        with yt_dlp.YoutubeDL(opts) as ydl:
-            data = ydl.extract_info(url, download=False)
+        with yt_dlp.YoutubeDL(options) as ydl:
+            info = ydl.extract_info(
+                url,
+                download=False
+            )
 
-        if data.get("_type") in ("playlist", "multi_video"):
+        if not info:
             raise HTTPException(
                 400,
-                "روابط قوائم التشغيل غير مدعومة حالياً. أرسل رابط فيديو واحد."
+                "لم يتم العثور على معلومات الفيديو."
             )
 
-        formats = []
-
-        for f in data.get("formats", []):
-            if not f.get("url") or not f.get("format_id"):
-                continue
-
-            height = f.get("height")
-            vcodec = f.get("vcodec")
-            acodec = f.get("acodec")
-
-            if vcodec in (None, "none"):
-                continue
-
-            has_audio = acodec not in (None, "none")
-
-            if height:
-                label = (
-                    f"{height}p"
-                    + (" • صوت وصورة" if has_audio else " • فيديو فقط")
-                )
-            else:
-                label = "جودة تلقائية"
-
-            formats.append({
-                "id": str(f["format_id"]),
-                "label": label,
-                "height": height or 0,
-                "filesize": (
-                    f.get("filesize")
-                    or f.get("filesize_approx")
-                    or 0
-                )
-            })
-
-        unique = {}
-
-        for f in formats:
-            key = (
-                f["height"],
-                "صوت وصورة" in f["label"]
+        if info.get("_type") in ("playlist", "multi_video"):
+            raise HTTPException(
+                400,
+                "قوائم التشغيل غير مدعومة حالياً."
             )
 
-            if key not in unique:
-                unique[key] = f
+        formats = extract_formats(info)
 
-        formats = sorted(
-            unique.values(),
-            key=lambda x: (
-                x["height"],
-                "صوت وصورة" in x["label"]
-            ),
-            reverse=True
-        )[:12]
+        if not formats:
+            raise HTTPException(
+                400,
+                "لم يتم العثور على جودة فيديو متاحة."
+            )
 
         return {
-            "title": data.get("title") or "فيديو",
-            "thumbnail": data.get("thumbnail"),
-            "duration": data.get("duration"),
+            "title": info.get("title") or "Video",
+            "thumbnail": info.get("thumbnail"),
+            "duration": info.get("duration"),
             "formats": formats
         }
 
     except HTTPException:
         raise
 
-    except Exception as e:
-        logger.exception("VEXORA info extraction failed")
-        raise HTTPException(422, friendly_error(e))
+    except Exception as error:
+        logger.warning(
+            "Info extraction failed: %s",
+            type(error).__name__
+        )
 
+        raise HTTPException(
+            400,
+            friendly_error(error)
+        )
+
+
+# ==========================================
+# DOWNLOAD ENGINE
+# ==========================================
 
 @app.post("/api/download")
-def download(req: DownloadRequest):
-    url = validate_url(req.url)
+def download_video(request: DownloadRequest):
+    url = validate_url(str(request.url))
 
-    if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", req.format_id):
-        raise HTTPException(400, "صيغة التنزيل غير صالحة.")
+    format_id = request.format_id
 
-    tmpdir = tempfile.mkdtemp(prefix="vexora_")
+    if format_id != "best" and not re.fullmatch(
+        r"[A-Za-z0-9_-]{1,80}",
+        format_id
+    ):
+        raise HTTPException(
+            400,
+            "اختيار الجودة غير صالح."
+        )
+
+    if not DOWNLOAD_LIMIT.acquire(blocking=False):
+        raise HTTPException(
+            429,
+            "الخادم مشغول حالياً. حاول بعد قليل."
+        )
+
+    temp_dir = None
 
     try:
-        output = str(
-            Path(tmpdir) / "%(title).100s.%(ext)s"
+        temp_dir = tempfile.mkdtemp(
+            prefix="vexora_"
         )
 
-        fmt = (
-            "bestaudio/best"
-            if req.audio_only
-            else (
-                req.format_id
-                if req.format_id == "best"
-                else f"{req.format_id}+bestaudio/best"
-            )
+        output_template = str(
+            Path(temp_dir) / "%(title).120s.%(ext)s"
         )
 
-        opts = ydl_base() | {
-            "format": fmt,
-            "outtmpl": output,
-            "merge_output_format": "mp4",
-            "postprocessors": (
-                [{
+        options = ydl_base()
+
+        options.update({
+            "outtmpl": output_template,
+            "windowsfilenames": True,
+            "trim_file_name": 120,
+            "overwrites": True
+        })
+
+        if request.audio_only:
+            options.update({
+                "format": "bestaudio/best",
+                "postprocessors": [{
                     "key": "FFmpegExtractAudio",
                     "preferredcodec": "mp3",
                     "preferredquality": "192"
                 }]
-                if req.audio_only else []
-            )
-        }
+            })
 
-        with yt_dlp.YoutubeDL(opts) as ydl:
+        else:
+            if format_id == "best":
+                options["format"] = (
+                    "bestvideo*+bestaudio/best"
+                )
+
+            else:
+                # إعادة فحص الصيغة قبل التنزيل
+                with yt_dlp.YoutubeDL(ydl_base()) as ydl:
+                    info = ydl.extract_info(
+                        url,
+                        download=False
+                    )
+
+                available = {
+                    str(item.get("format_id")): item
+                    for item in (info.get("formats") or [])
+                }
+
+                chosen = available.get(format_id)
+
+                if not chosen:
+                    raise HTTPException(
+                        400,
+                        "الجودة المختارة لم تعد متاحة. أعد تحليل الرابط."
+                    )
+
+                has_audio = (
+                    chosen.get("acodec") not in (None, "none")
+                )
+
+                if has_audio:
+                    options["format"] = format_id
+                else:
+                    options["format"] = (
+                        format_id + "+bestaudio/best"
+                    )
+
+            options["merge_output_format"] = "mp4"
+
+        with yt_dlp.YoutubeDL(options) as ydl:
             ydl.download([url])
 
         files = [
-            p for p in Path(tmpdir).iterdir()
-            if p.is_file()
+            path
+            for path in Path(temp_dir).iterdir()
+            if path.is_file()
+            and not path.name.endswith((".part", ".ytdl"))
         ]
 
         if not files:
-            raise RuntimeError("No output file created")
-
-        path = max(
-            files,
-            key=lambda p: p.stat().st_size
-        )
-
-        if path.stat().st_size > 500 * 1024 * 1024:
             raise HTTPException(
-                413,
-                "حجم الملف أكبر من الحد المسموح (500 ميغابايت)."
+                500,
+                "لم يتم إنشاء ملف التنزيل."
             )
 
-        media = (
+        output_file = max(
+            files,
+            key=lambda path: path.stat().st_size
+        )
+
+        file_size = output_file.stat().st_size
+
+        if file_size <= 0:
+            raise HTTPException(
+                500,
+                "الملف الناتج فارغ."
+            )
+
+        if file_size > MAX_FILE_SIZE:
+            raise HTTPException(
+                413,
+                "حجم الملف يتجاوز 500 ميجابايت."
+            )
+
+        media_type = (
             "audio/mpeg"
-            if path.suffix.lower() == ".mp3"
+            if request.audio_only
             else "video/mp4"
         )
 
         return FileResponse(
-            path,
-            media_type=media,
-            filename=path.name,
+            path=str(output_file),
+            media_type=media_type,
+            filename=(
+                "VEXORA-audio.mp3"
+                if request.audio_only
+                else "VEXORA-video.mp4"
+            ),
             background=BackgroundTask(
                 shutil.rmtree,
-                tmpdir,
+                temp_dir,
                 ignore_errors=True
             )
         )
 
     except HTTPException:
-        shutil.rmtree(tmpdir, ignore_errors=True)
+        if temp_dir:
+            shutil.rmtree(temp_dir, ignore_errors=True)
         raise
 
-    except Exception as e:
-        logger.exception("VEXORA download failed")
-        shutil.rmtree(tmpdir, ignore_errors=True)
-        raise HTTPException(422, friendly_error(e))
+    except Exception as error:
+        logger.exception("Download failed")
+
+        if temp_dir:
+            shutil.rmtree(temp_dir, ignore_errors=True)
+
+        raise HTTPException(
+            400,
+            friendly_error(error)
+        )
+
+    finally:
+        DOWNLOAD_LIMIT.release()
