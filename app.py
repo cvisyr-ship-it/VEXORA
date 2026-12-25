@@ -1,6 +1,7 @@
 
 import os
 import re
+import time
 import shutil
 import socket
 import tempfile
@@ -9,12 +10,14 @@ import ipaddress
 import threading
 import mimetypes
 
+from collections import deque
+
 from pathlib import Path
 from urllib.parse import urlparse
 
 import yt_dlp
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, HttpUrl, Field
@@ -30,7 +33,19 @@ TEMPLATE_DIR = APP_DIR / "templates"
 STATIC_DIR = APP_DIR / "static"
 
 MAX_FILE_SIZE = 500 * 1024 * 1024
-MAX_DOWNLOADS = 2
+MAX_DOWNLOADS = int(os.getenv("VEXORA_MAX_DOWNLOADS", "3"))
+MAX_INFO_REQUESTS = 4
+
+# (عدد الطلبات المسموح، خلال كم ثانية) لكل زائر
+RATE_LIMITS = {
+    "info": (10, 60),
+    "download": (4, 60),
+}
+
+# أنواع الاتصال التي تمر عبر وسيط الخروج
+ALLOWED_PROTOCOLS = {
+    "http", "https", "m3u8", "m3u8_native", "http_dash_segments"
+}
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("VEXORA")
@@ -48,6 +63,72 @@ app.mount(
 )
 
 DOWNLOAD_LIMIT = threading.BoundedSemaphore(MAX_DOWNLOADS)
+INFO_LIMIT = threading.BoundedSemaphore(MAX_INFO_REQUESTS)
+
+
+# ==========================================
+# RATE LIMITING
+# ==========================================
+
+_hits = {}
+_hits_lock = threading.Lock()
+
+
+def client_key(request: Request):
+    # على Render يضبط Cloudflare هذا الترويسة بعنوان الزائر الحقيقي
+    raw = request.headers.get("cf-connecting-ip") or (
+        request.client.host if request.client else ""
+    )
+
+    try:
+        address = ipaddress.ip_address(raw.strip())
+    except ValueError:
+        return "unknown"
+
+    if address.version == 6:
+        return str(ipaddress.ip_network(f"{address}/64", strict=False))
+
+    return str(address)
+
+
+def check_rate_limit(request: Request, action: str):
+    limit, window = RATE_LIMITS[action]
+    now = time.monotonic()
+    key = (action, client_key(request))
+
+    with _hits_lock:
+        # منع تضخم الذاكرة
+        if len(_hits) > 5000:
+            for old_key in list(_hits):
+                if now - _hits[old_key][-1] > 60:
+                    del _hits[old_key]
+
+        queue = _hits.setdefault(key, deque())
+
+        while queue and now - queue[0] >= window:
+            queue.popleft()
+
+        if len(queue) >= limit:
+            wait = int(window - (now - queue[0])) + 1
+            raise HTTPException(
+                429,
+                f"طلبات كثيرة. حاول بعد {wait} ثانية.",
+                headers={"Retry-After": str(wait)}
+            )
+
+        queue.append(now)
+
+
+def check_protocol(info, *, incomplete=False):
+    protocol = info.get("protocol")
+
+    if protocol and any(
+        part not in ALLOWED_PROTOCOLS
+        for part in protocol.split("+")
+    ):
+        raise yt_dlp.utils.DownloadError("VEXORA_PROTOCOL")
+
+    return None
 
 
 # ==========================================
@@ -253,6 +334,9 @@ def ydl_base():
         "cachedir": False,
         "ignoreerrors": False,
         "max_filesize": MAX_FILE_SIZE,
+        "extract_flat": "in_playlist",
+        "hls_prefer_native": True,
+        "match_filter": check_protocol,
         "proxy": proxy,
         "http_headers": {
             "User-Agent": (
@@ -278,6 +362,9 @@ def friendly_error(error):
 
     if "sign in to confirm" in text or "not a bot" in text:
         return "الموقع رفض طلب الخادم. جرّب رابطاً آخر أو أعد المحاولة لاحقاً."
+
+    if "vexora_protocol" in text:
+        return "نوع هذا البث غير مدعوم."
 
     if "unsupported url" in text:
         return "هذا الموقع أو الرابط غير مدعوم حالياً."
@@ -313,6 +400,11 @@ def extract_formats(info):
 
     for item in formats:
         if item.get("vcodec") in (None, "none"):
+            continue
+
+        protocol = item.get("protocol")
+
+        if protocol and protocol not in ALLOWED_PROTOCOLS:
             continue
 
         format_id = str(item.get("format_id", ""))
@@ -413,8 +505,15 @@ def health():
 # ==========================================
 
 @app.post("/api/info")
-def video_info(request: URLRequest):
+def video_info(request: URLRequest, http_request: Request):
+    check_rate_limit(http_request, "info")
     url = validate_url(str(request.url))
+
+    if not INFO_LIMIT.acquire(blocking=False):
+        raise HTTPException(
+            429,
+            "الخادم مشغول حالياً. حاول بعد قليل."
+        )
 
     try:
         with yt_dlp.YoutubeDL(ydl_base()) as ydl:
@@ -464,13 +563,17 @@ def video_info(request: URLRequest):
             friendly_error(error)
         )
 
+    finally:
+        INFO_LIMIT.release()
+
 
 # ==========================================
 # DOWNLOAD ENGINE
 # ==========================================
 
 @app.post("/api/download")
-def download_video(request: DownloadRequest):
+def download_video(request: DownloadRequest, http_request: Request):
+    check_rate_limit(http_request, "download")
     url = validate_url(str(request.url))
     format_id = request.format_id
 
@@ -499,6 +602,19 @@ def download_video(request: DownloadRequest):
             Path(temp_dir) / "%(title).120s.%(ext)s"
         )
 
+        # فحص الرابط قبل التنزيل: لا قوائم تشغيل ولا بث مباشر
+        with yt_dlp.YoutubeDL(ydl_base()) as ydl:
+            info = ydl.extract_info(url, download=False)
+
+        if not info:
+            raise HTTPException(400, "لم يتم العثور على معلومات الفيديو.")
+
+        if info.get("_type") in ("playlist", "multi_video"):
+            raise HTTPException(400, "قوائم التشغيل غير مدعومة حالياً.")
+
+        if info.get("is_live"):
+            raise HTTPException(400, "البث المباشر غير مدعوم.")
+
         options = ydl_base()
 
         options.update({
@@ -526,12 +642,6 @@ def download_video(request: DownloadRequest):
                 options["format"] = "bestvideo*+bestaudio/best"
 
             else:
-                with yt_dlp.YoutubeDL(ydl_base()) as ydl:
-                    info = ydl.extract_info(
-                        url,
-                        download=False
-                    )
-
                 available = {
                     str(item.get("format_id")): item
                     for item in (info.get("formats") or [])
