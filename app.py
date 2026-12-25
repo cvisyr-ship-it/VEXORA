@@ -6,6 +6,7 @@ import socket
 import tempfile
 import logging
 import ipaddress
+import threading
 
 from pathlib import Path
 from urllib.parse import urlparse
@@ -44,9 +45,7 @@ app.mount(
     name="static"
 )
 
-DOWNLOAD_LIMIT = __import__("threading").BoundedSemaphore(
-    MAX_DOWNLOADS
-)
+DOWNLOAD_LIMIT = threading.BoundedSemaphore(MAX_DOWNLOADS)
 
 
 # ==========================================
@@ -64,6 +63,15 @@ class DownloadRequest(BaseModel):
 
 
 # ==========================================
+# TEMP FILE CLEANUP
+# ==========================================
+
+def cleanup_download(temp_dir):
+    shutil.rmtree(temp_dir, ignore_errors=True)
+    DOWNLOAD_LIMIT.release()
+
+
+# ==========================================
 # URL SECURITY
 # ==========================================
 
@@ -71,28 +79,16 @@ def validate_url(url: str):
     parsed = urlparse(url)
 
     if parsed.scheme not in ("http", "https"):
-        raise HTTPException(
-            400,
-            "يسمح فقط بروابط HTTP وHTTPS."
-        )
+        raise HTTPException(400, "يسمح فقط بروابط HTTP وHTTPS.")
 
     if not parsed.hostname:
-        raise HTTPException(
-            400,
-            "الرابط غير صالح."
-        )
+        raise HTTPException(400, "الرابط غير صالح.")
 
     if parsed.username or parsed.password:
-        raise HTTPException(
-            400,
-            "الروابط التي تحتوي بيانات دخول غير مسموحة."
-        )
+        raise HTTPException(400, "الروابط التي تحتوي بيانات دخول غير مسموحة.")
 
     if parsed.port not in (None, 80, 443):
-        raise HTTPException(
-            400,
-            "منفذ الاتصال غير مسموح."
-        )
+        raise HTTPException(400, "منفذ الاتصال غير مسموح.")
 
     host = parsed.hostname.lower().rstrip(".")
 
@@ -108,10 +104,7 @@ def validate_url(url: str):
         host.endswith("." + name)
         for name in blocked_names
     ):
-        raise HTTPException(
-            400,
-            "هذا العنوان غير مسموح."
-        )
+        raise HTTPException(400, "هذا العنوان غير مسموح.")
 
     try:
         addresses = socket.getaddrinfo(
@@ -181,10 +174,7 @@ def friendly_error(error):
     text = str(error).lower()
 
     if "sign in to confirm" in text or "not a bot" in text:
-        return (
-            "الموقع رفض طلب الخادم. "
-            "جرّب رابطاً آخر أو أعد المحاولة لاحقاً."
-        )
+        return "الموقع رفض طلب الخادم. جرّب رابطاً آخر أو أعد المحاولة لاحقاً."
 
     if "unsupported url" in text:
         return "هذا الموقع أو الرابط غير مدعوم حالياً."
@@ -216,7 +206,6 @@ def friendly_error(error):
 
 def extract_formats(info):
     formats = info.get("formats") or []
-
     selected = {}
 
     for item in formats:
@@ -230,6 +219,7 @@ def extract_formats(info):
 
         height = item.get("height") or 0
         has_audio = item.get("acodec") not in (None, "none")
+
         filesize = (
             item.get("filesize")
             or item.get("filesize_approx")
@@ -255,10 +245,7 @@ def extract_formats(info):
 
         previous = selected.get(key)
 
-        if previous is None:
-            selected[key] = candidate
-
-        elif filesize > previous["filesize"]:
+        if previous is None or filesize > previous["filesize"]:
             selected[key] = candidate
 
     result = list(selected.values())
@@ -283,10 +270,7 @@ def home():
     index_file = TEMPLATE_DIR / "index.html"
 
     if not index_file.exists():
-        raise HTTPException(
-            500,
-            "ملف الواجهة غير موجود."
-        )
+        raise HTTPException(500, "ملف الواجهة غير موجود.")
 
     return index_file.read_text(encoding="utf-8")
 
@@ -313,9 +297,7 @@ def video_info(request: URLRequest):
     url = validate_url(str(request.url))
 
     try:
-        options = ydl_base()
-
-        with yt_dlp.YoutubeDL(options) as ydl:
+        with yt_dlp.YoutubeDL(ydl_base()) as ydl:
             info = ydl.extract_info(
                 url,
                 download=False
@@ -370,17 +352,13 @@ def video_info(request: URLRequest):
 @app.post("/api/download")
 def download_video(request: DownloadRequest):
     url = validate_url(str(request.url))
-
     format_id = request.format_id
 
     if format_id != "best" and not re.fullmatch(
         r"[A-Za-z0-9_-]{1,80}",
         format_id
     ):
-        raise HTTPException(
-            400,
-            "اختيار الجودة غير صالح."
-        )
+        raise HTTPException(400, "اختيار الجودة غير صالح.")
 
     if not DOWNLOAD_LIMIT.acquire(blocking=False):
         raise HTTPException(
@@ -389,11 +367,10 @@ def download_video(request: DownloadRequest):
         )
 
     temp_dir = None
+    handed_to_response = False
 
     try:
-        temp_dir = tempfile.mkdtemp(
-            prefix="vexora_"
-        )
+        temp_dir = tempfile.mkdtemp(prefix="vexora_")
 
         output_template = str(
             Path(temp_dir) / "%(title).120s.%(ext)s"
@@ -420,12 +397,9 @@ def download_video(request: DownloadRequest):
 
         else:
             if format_id == "best":
-                options["format"] = (
-                    "bestvideo*+bestaudio/best"
-                )
+                options["format"] = "bestvideo*+bestaudio/best"
 
             else:
-                # إعادة فحص الصيغة قبل التنزيل
                 with yt_dlp.YoutubeDL(ydl_base()) as ydl:
                     info = ydl.extract_info(
                         url,
@@ -452,9 +426,7 @@ def download_video(request: DownloadRequest):
                 if has_audio:
                     options["format"] = format_id
                 else:
-                    options["format"] = (
-                        format_id + "+bestaudio/best"
-                    )
+                    options["format"] = format_id + "+bestaudio/best"
 
             options["merge_output_format"] = "mp4"
 
@@ -482,10 +454,7 @@ def download_video(request: DownloadRequest):
         file_size = output_file.stat().st_size
 
         if file_size <= 0:
-            raise HTTPException(
-                500,
-                "الملف الناتج فارغ."
-            )
+            raise HTTPException(500, "الملف الناتج فارغ.")
 
         if file_size > MAX_FILE_SIZE:
             raise HTTPException(
@@ -499,7 +468,7 @@ def download_video(request: DownloadRequest):
             else "video/mp4"
         )
 
-        return FileResponse(
+        response = FileResponse(
             path=str(output_file),
             media_type=media_type,
             filename=(
@@ -508,11 +477,13 @@ def download_video(request: DownloadRequest):
                 else "VEXORA-video.mp4"
             ),
             background=BackgroundTask(
-                shutil.rmtree,
-                temp_dir,
-                ignore_errors=True
+                cleanup_download,
+                temp_dir
             )
         )
+
+        handed_to_response = True
+        return response
 
     except HTTPException:
         if temp_dir:
@@ -531,4 +502,5 @@ def download_video(request: DownloadRequest):
         )
 
     finally:
-        DOWNLOAD_LIMIT.release()
+        if not handed_to_response:
+            DOWNLOAD_LIMIT.release()
