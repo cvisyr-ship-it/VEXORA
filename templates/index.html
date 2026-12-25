@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
@@ -114,6 +113,99 @@
         }
 
         .videohead .video-info { width: 100%; min-width: 0; overflow-wrap: anywhere; }
+
+        /* سجل التنزيلات — متناسق مع هوية VEXORA */
+        .vexora-history { margin-top: 18px; }
+
+        .history-clear-btn {
+            padding: 8px 14px;
+            border-radius: 999px;
+            font-size: 12px;
+            font-weight: 600;
+            color: #ffb4b4;
+            background: linear-gradient(180deg, rgba(255, 255, 255, .10), rgba(255, 69, 58, .16));
+            border: 1px solid rgba(255, 120, 120, .28);
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
+            cursor: pointer;
+            transition: transform .15s, background .2s, color .2s;
+        }
+
+        .history-clear-btn:hover { color: #fff; background: rgba(255, 69, 58, .32); }
+        .history-clear-btn:active { transform: scale(.95); }
+
+        .history-search-wrap { margin: 12px 0 14px; }
+
+        .history-search-wrap input {
+            width: 100%;
+            min-height: 46px;
+            padding: 10px 14px;
+            border-radius: 16px;
+            font-size: 15px;
+            color: #fff;
+            background: linear-gradient(180deg, rgba(255, 255, 255, .09), rgba(255, 255, 255, .03));
+            border: 1px solid rgba(255, 255, 255, .14);
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, .12);
+            outline: none;
+            transition: border-color .2s, box-shadow .2s;
+        }
+
+        .history-search-wrap input::placeholder { color: rgba(255, 255, 255, .48); }
+        .history-search-wrap input:focus {
+            border-color: rgba(100, 210, 255, .75);
+            box-shadow: 0 0 0 4px rgba(10, 132, 255, .18);
+        }
+
+        .history-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+
+        .history-item {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            padding: 12px 14px;
+            border-radius: 18px;
+            background: linear-gradient(180deg, rgba(255, 255, 255, .07), rgba(255, 255, 255, .025));
+            border: 1px solid rgba(255, 255, 255, .12);
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, .10);
+        }
+
+        .history-meta { min-width: 0; flex: 1 1 200px; display: grid; gap: 4px; }
+        .history-title { color: #fff; font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .history-sub { color: #64d2ff; font-size: 12px; opacity: .9; }
+        .history-actions { display: flex; gap: 8px; flex-shrink: 0; }
+
+        .history-btn {
+            padding: 8px 12px;
+            border-radius: 12px;
+            font-size: 12px;
+            font-weight: 600;
+            color: #e8f6ff;
+            background: rgba(255, 255, 255, .08);
+            border: 1px solid rgba(255, 255, 255, .16);
+            cursor: pointer;
+            transition: background .2s, transform .15s;
+        }
+
+        .history-btn.primary-mini {
+            color: #fff;
+            background: linear-gradient(180deg, #2f9bff, #0a6fe8);
+            border-color: rgba(100, 210, 255, .35);
+        }
+
+        .history-btn:hover { background: rgba(10, 132, 255, .28); }
+        .history-btn:active { transform: scale(.96); }
+
+        .history-empty {
+            text-align: center;
+            padding: 18px 12px;
+            border-radius: 16px;
+            color: rgba(255, 255, 255, .6);
+            background: rgba(255, 255, 255, .03);
+            border: 1px dashed rgba(255, 255, 255, .14);
+            font-size: 13px;
+        }
     </style>
     <link rel="manifest" href="/static/manifest.json">
     <link rel="apple-touch-icon" href="/static/icon-192.png">
@@ -168,146 +260,4 @@
             <div class="link-icon">
                 <svg viewBox="0 0 24 24" fill="none">
                     <path d="M10 13.5L14 9.5M8.5 15L6.5 17C4.84 18.66 2.34 18.66 0.68 17C-.98 15.34-.98 12.84.68 11.18L5.18 6.68C6.84 5.02 9.34 5.02 11 6.68" transform="translate(3 1)" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
-                    <path d="M13 10L15 8C16.66 6.34 19.16 6.34 20.82 8C22.48 9.66 22.48 12.16 20.82 13.82L16.32 18.32C14.66 19.98 12.16 19.98 10.5 18.32" transform="translate(-1 -1)" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
-                </svg>
-            </div>
-        </div>
-
-        <div class="urlrow">
-            <div class="url-field">
-            <input
-                id="url"
-                type="url"
-                placeholder="ضع الرابط هنا"
-                autocomplete="url"
-                dir="ltr"
-            >
-
-                <button id="paste" type="button" class="paste-glass">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                        stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                        <path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/>
-                        <rect x="9" y="3" width="6" height="4" rx="1"/>
-                    </svg>
-                    <span>لصق</span>
-                </button>
-            </div>
-
-            <button id="check" class="primary">
-                <span>تحليل الرابط</span>
-                <svg viewBox="0 0 24 24" fill="none">
-                    <path d="M5 12H19M12 5L19 12L12 19"
-                        stroke="currentColor"
-                        stroke-width="1.8"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"/>
-                </svg>
-            </button>
-        </div>
-
-        <p class="hint">
-            الصق رابط الفيديو واضغط تحليل الرابط لاستخراج الجودات المتاحة.
-        </p>
-
-        <div id="status" class="status" role="status" aria-live="polite"></div>
-
-        <div id="result" class="result" hidden>
-
-            <div class="result-divider"></div>
-
-            <div class="videohead">
-                <img id="thumb" src="" alt="Video thumbnail" hidden>
-
-                <div class="video-info">
-                    <span class="panel-kicker">VIDEO DETECTED</span>
-                    <h3 id="title"></h3>
-                    <p id="duration" class="muted"></p>
-                </div>
-            </div>
-
-            <div class="quality-area">
-                <label for="quality">اختر جودة التنزيل</label>
-                <select id="quality">
-                    <option value="best">أفضل جودة متاحة</option>
-                </select>
-            </div>
-
-            <div class="quality-area">
-                <label for="audio-quality">جودة الصوت MP3</label>
-                <select id="audio-quality">
-                    <option value="128">128 kbps</option>
-                    <option value="192" selected>192 kbps</option>
-                    <option value="320">320 kbps</option>
-                </select>
-            </div>
-
-            <div class="actions">
-                <button id="download" class="primary download-button">
-                    <span>تنزيل الفيديو</span>
-                    <svg viewBox="0 0 24 24" fill="none">
-                        <path d="M12 3V15M7 10L12 15L17 10M5 19H19"
-                            stroke="currentColor"
-                            stroke-width="1.8"
-                            stroke-linecap="round"
-                            stroke-linejoin="round"/>
-                    </svg>
-                </button>
-
-                <button id="audio" class="secondary">
-                    <span>استخراج الصوت MP3</span>
-                </button>
-            </div>
-
-        </div>
-    </section>
-
-    <section class="features">
-
-        <div class="feature">
-            <div class="feature-icon">01</div>
-            <div>
-                <h3>محرك ذكي</h3>
-                <p>تحليل تلقائي للروابط المدعومة.</p>
-            </div>
-        </div>
-
-        <div class="feature">
-            <div class="feature-icon">02</div>
-            <div>
-                <h3>جودة تختارها</h3>
-                <p>اختر الجودة المناسبة من المتاح.</p>
-            </div>
-        </div>
-
-        <div class="feature">
-            <div class="feature-icon">03</div>
-            <div>
-                <h3>تجربة نظيفة</h3>
-                <p>واجهة بسيطة بدون إعلانات داخل الموقع.</p>
-            </div>
-        </div>
-
-    </section>
-
-    <div class="notice">
-        <span class="notice-symbol">i</span>
-        <p>
-            استخدم VEXORA لتنزيل المحتوى الذي تملك حق الوصول إليه
-            وتنزيله، مع الالتزام بشروط المواقع وحقوق النشر.
-            <br>
-            بعض المواقع، مثل يوتيوب، قد ترفض الطلب ولا تعمل دائماً.
-        </p>
-    </div>
-
-</main>
-
-<footer class="footer">
-    <span>VEXORA</span>
-    <span>SMART MEDIA ENGINE</span>
-    <span>© 2026</span>
-</footer>
-
-<script src="/static/app.js"></script>
-
-</body>
-</html>
+                    <path d="M13 10L15 8C16.66 6.34 19.16 6.34 20.82 8C22.48 9.66 22.48 12.16 20.82 13.82L16.32 18.32C14.66 19.98 12.16
