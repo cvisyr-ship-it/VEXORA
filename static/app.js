@@ -194,7 +194,8 @@ async function getFile(audio = false) {
             body: JSON.stringify({
                 url: currentUrl,
                 format_id: audio ? 'best' : $('quality').value,
-                audio_only: audio
+                audio_only: audio,
+                audio_quality: $('audio-quality').value
             })
         });
 
