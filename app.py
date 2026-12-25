@@ -16,6 +16,7 @@ from collections import deque
 
 from pathlib import Path
 from urllib.parse import urlparse
+from typing import Literal
 
 import yt_dlp
 
@@ -146,6 +147,7 @@ class DownloadRequest(BaseModel):
     url: HttpUrl
     format_id: str = Field(default="best", max_length=80)
     audio_only: bool = False
+    audio_quality: Literal["128", "192", "320"] = "192"
 
 
 # ==========================================
@@ -755,7 +757,7 @@ def download_video(request: DownloadRequest, http_request: Request):
                 "postprocessors": [{
                     "key": "FFmpegExtractAudio",
                     "preferredcodec": "mp3",
-                    "preferredquality": "192"
+                    "preferredquality": request.audio_quality
                 }]
             })
 
